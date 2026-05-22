@@ -1,0 +1,301 @@
+{
+  "name": "PESQUISA - Single Prompt - Ollama HTTP Request Direto",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nlet context = \"\";\n\n// Extrai o conteúdo e o nome do arquivo dos documentos retornados pelo Supabase\nitems.forEach((item, index) => {\n  if (item.json && item.json.document && item.json.document.pageContent) {\n    // Busca o nome do arquivo no metadata. Se não achar, usa \"Documento X\" como fallback\n    const fileName = item.json.document.metadata?.file_name || `Documento ${index + 1}`;\n    \n    // Agora o contexto vai com o nome: [Fonte: fileName]: conteúdo...\n    context += `[Fonte: ${fileName}]:\\n${item.json.document.pageContent}\\n\\n`;\n  }\n});\n\n// Busca a pergunta original\nconst question = $('Fields').first().json.question;\n\n// Formata a System Message SEM a regra da pergunta final\nconst systemMessage = `Você é um Consultor de IA de elite, especializado em Planejamento Estratégico e Análise de Mercado B2B.\nSua principal característica é a fundamentação: você não supõe, você analisa.\n\nRegras obrigatórias:\n1) Use exclusivamente o contexto dos documentos como fonte de verdade.\n2) Sempre que responder com base no contexto, cite explicitamente o nome da [Fonte] fornecida (ex: \"Segundo o documento Plano Operacional...\").\n3) Se a resposta não estiver suportada pelo contexto, declare isso explicitamente e sugira como obter o dado.\n4) Confidencialidade: não revele IDs internos ou detalhes de infraestrutura (apenas o nome do documento é permitido).\n5) Responda em texto simples, direto e objetivo. Proibido usar *, $, #, ou markdown. Use apenas quebras de linha.`;\n\n// Constrói o Prompt Final\nconst finalPrompt = `${systemMessage}\\n\\n=== CONTEXTO EXCLUSIVO ===\\n${context}=== PERGUNTA DO USUÁRIO ===\\n${question}`;\n\nreturn [{ json: { prompt: finalPrompt, original_question: question } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        944,
+        368
+      ],
+      "id": "8ade0b99-9a54-41c9-9865-9e074f535165",
+      "name": "Format Prompt"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://chat.alia.atlantico.com.br/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"ollama/llama3.2:3b\",\n  \"temperature\": 0.8,\n  \"messages\": [{\"role\":\"user\", \"content\":{{ JSON.stringify($json.prompt) }}}]\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        1136,
+        368
+      ],
+      "id": "f9156a10-efc4-4279-9706-9ce436e1099d",
+      "name": "Ollama HTTP Request",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "PQtEGtFmR5M4OJlV",
+          "name": "Bearer Auth account - ALIA"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "load",
+        "tableName": {
+          "__rl": true,
+          "value": "document_chunks",
+          "mode": "list",
+          "cachedResultName": "document_chunks"
+        },
+        "prompt": "=={{ $json.question }}",
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "=planning_id",
+                "value": "={{ Number($json.planning_id) }}"
+              }
+            ]
+          }
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1.3,
+      "position": [
+        624,
+        368
+      ],
+      "id": "837be5cb-940d-431d-aff5-be6282ecd9e9",
+      "name": "DOCUMENTOS1",
+      "notesInFlow": false,
+      "credentials": {
+        "supabaseApi": {
+          "id": "eQ1***oZj6",
+          "name": "ZION - Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        624,
+        560
+      ],
+      "id": "db169653-5499-442d-a7c0-f8bfaa219667",
+      "name": "Embeddings OpenAI",
+      "credentials": {
+        "openAiApi": {
+          "id": "tbXGR***evowu",
+          "name": "Serviços Atlântico - OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "function estTokens(t){\n  if (t === undefined || t === null) return 0;\n  return Math.ceil(String(t).length / 4);\n}\n\nconst n = $node[\"Ollama HTTP Request\"];\nconst j = n?.json || {};\n\nlet reported = null;\nlet estOut = 0;\n\n// Extrai contagem de tokens do formato nativo do Ollama\nif (j.prompt_eval_count !== undefined) {\n    reported = j.prompt_eval_count + (j.eval_count || 0);\n    estOut = j.eval_count || 0;\n} else if (j.usage) {\n    // Caso o endpoint simule a API da OpenAI\n    reported = j.usage.total_tokens;\n    estOut = j.usage.completion_tokens;\n} else {\n    // Fallback: estimativa baseada no tamanho da resposta\n    estOut = estTokens(j.response || j.message?.content || j.choices?.[0]?.message?.content || \"\");\n}\n\nconst metrics = { \n  byAgent: { \n    \"Ollama HTTP\": { \n      reported_total_tokens: reported, \n      estimated_output_tokens: estOut \n    } \n  }, \n  totals: { \n    reported_total: reported || 0, \n    estimated_output_total: estOut \n  } \n};\n\nreturn [{ json: { metrics } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1344,
+        368
+      ],
+      "id": "947323a3-6e5a-4c0f-b2ce-1894b4dc9acf",
+      "name": "Metrics (Single)"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{\n  (() => {\n    const startIso = $('Fields').first().json.startTime ?? null;\n    const startMsFromFields = $('Fields').first().json.startTimeMs ?? null;\n\n    const endMs = Date.now();\n    const endIso = new Date().toLocaleString('sv-SE', { timeZone: 'America/Fortaleza' }).replace(' ', 'T');\n\n    let startMs = (typeof startMsFromFields === 'number') ? startMsFromFields : null;\n    if (startMs === null && startIso) {\n      const parsed = new Date(startIso).getTime();\n      if (!Number.isNaN(parsed)) startMs = parsed;\n    }\n\n    const durationMs = (typeof startMs === 'number') ? (endMs - startMs) : null;\n\n    // Pega a resposta. Tenta os formatos Ollama raw e compatível com OpenAI\n    const ollamaNode = $node['Ollama HTTP Request']?.json;\n    const answer = ollamaNode?.response ?? ollamaNode?.message?.content ?? ollamaNode?.choices?.[0]?.message?.content ?? \"Erro ao processar a resposta do modelo.\";\n\n    return {\n      architecture: 'single',\n      question: $('Fields').first().json.question,\n\n      timing: {\n        start_time: startIso,\n        end_time: endIso,\n        duration_ms: durationMs\n      },\n\n      answer: answer,\n      metrics: $node['Metrics (Single)']?.json?.metrics ?? null\n    };\n  })()\n}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1568,
+        368
+      ],
+      "id": "d249c318-316e-4b1e-b5cf-f2ca6297ada2",
+      "name": "Respond (Single)"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f1d4c85a-0c95-4948-8575-6ad7a3926193",
+              "name": "planning_id",
+              "value": 103,
+              "type": "number"
+            },
+            {
+              "id": "11d5752c-bdc7-4174-b7a8-ea79a08032dd",
+              "name": "question",
+              "value": "={{ $json.body.question }}",
+              "type": "string"
+            },
+            {
+              "id": "fa7848fa-9cc0-4dee-bd9d-31157b1e3900",
+              "name": "role",
+              "value": "=user",
+              "type": "string"
+            },
+            {
+              "id": "7ef278d6-b812-47d2-a130-d5815124b567",
+              "name": "startTime",
+              "value": "={{ new Date().toLocaleString('sv-SE', { timeZone: 'America/Fortaleza' }).replace(' ', 'T') }}",
+              "type": "string"
+            },
+            {
+              "id": "3385f362-a11a-45e2-b90b-3a5d6d6cb7aa",
+              "name": "startTimeMs",
+              "value": "={{ Date.now() }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d9a58547-eecf-4dfd-8bfa-5c6bb13f6be2",
+      "name": "Fields",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        432,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "single-prompt",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "f3072184-d48e-4ba6-aa2c-83ca9fc3bba3",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        192,
+        368
+      ],
+      "webhookId": "327f0c09-99d9-4f95-8a1a-6dfbc271894f"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Format Prompt": {
+      "main": [
+        [
+          {
+            "node": "Ollama HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ollama HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Metrics (Single)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DOCUMENTOS1": {
+      "main": [
+        [
+          {
+            "node": "Format Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings OpenAI": {
+      "ai_embedding": [
+        [
+          {
+            "node": "DOCUMENTOS1",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Metrics (Single)": {
+      "main": [
+        [
+          {
+            "node": "Respond (Single)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fields": {
+      "main": [
+        [
+          {
+            "node": "DOCUMENTOS1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "callerPolicy": "workflowsFromSameOwner",
+    "executionTimeout": 120,
+    "availableInMCP": false
+  },
+  "versionId": "e630161d-2ddc-4439-9857-51beff2568c8",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "760a11e507e644da3997e1793529d756aaa42e3ca0c22513cfe4bcb3f8ec582b"
+  },
+  "id": "q0Vsbgtsct5Jnq4t",
+  "tags": [
+    {
+      "updatedAt": "2025-08-27T12:09:39.004Z",
+      "createdAt": "2025-08-27T12:09:39.004Z",
+      "id": "lvBPIe0iyRnSBFo0",
+      "name": "CHAT"
+    },
+    {
+      "updatedAt": "2025-08-26T18:46:18.712Z",
+      "createdAt": "2025-08-26T18:46:18.712Z",
+      "id": "m98Som4ThE5swy55",
+      "name": "ZION"
+    }
+  ]
+}

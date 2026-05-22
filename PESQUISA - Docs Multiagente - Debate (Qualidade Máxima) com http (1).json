@@ -1,0 +1,489 @@
+{
+  "name": "PESQUISA - Multiagente Debate (Ollama HTTP)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "pesquisa-docs-debate-http",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      },
+      "id": "webhook-debate",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [
+        -1280,
+        140
+      ],
+      "webhookId": "2337e8a2-ad92-4a15-933c-dbe781040766"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "4ea85c3e-6581-4223-be10-e632f12c68d1",
+              "name": "planning_id",
+              "value": "={{ $json.body.planning_id || 103 }}",
+              "type": "number"
+            },
+            {
+              "id": "441de615-d0b2-4303-8bec-a7e783a281ea",
+              "name": "question",
+              "value": "={{ $json.body.question }}",
+              "type": "string"
+            },
+            {
+              "id": "386b1b81-d441-44ec-9a43-1fc48343301e",
+              "name": "startTime",
+              "value": "={{ new Date().toLocaleString('sv-SE', { timeZone: 'America/Fortaleza' }).replace(' ', 'T') }}",
+              "type": "string"
+            },
+            {
+              "id": "b2f1aac5-0362-4488-8c5c-d0cfb869304d",
+              "name": "startTimeMs",
+              "value": "={{ Date.now() }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "fields-debate",
+      "name": "Fields",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -1060,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "embeddings-debate",
+      "name": "Embeddings OpenAI",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        -840,
+        340
+      ],
+      "credentials": {
+        "openAiApi": {
+          "id": "tbXGRzZQSkeevowu",
+          "name": "Serviços Atlântico - OpenAi account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "load",
+        "tableName": {
+          "__rl": true,
+          "value": "document_chunks",
+          "mode": "list",
+          "cachedResultName": "document_chunks"
+        },
+        "prompt": "={{ $json.question }}",
+        "topK": 8,
+        "options": {
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "planning_id",
+                "value": "={{ Number($json.planning_id) }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "documentos-debate",
+      "name": "DOCUMENTOS",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreSupabase",
+      "typeVersion": 1.3,
+      "position": [
+        -840,
+        140
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "eQ1bKfkEgEEIoZj6",
+          "name": "ZION - Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const docs = $('DOCUMENTOS').all();\nlet context = \"\";\n\ndocs.forEach((item, index) => {\n  if (item.json && item.json.document && item.json.document.pageContent) {\n    const fileName = item.json.document.metadata?.file_name || `Documento ${index + 1}`;\n    context += `[Fonte: ${fileName}]:\\n${item.json.document.pageContent}\\n\\n`;\n  }\n});\n\nconst question = $('Fields').first().json.question;\n\nconst prompt = `Você é um Consultor de IA de elite. Consulte o contexto fornecido e devolva as informações solicitadas.\n\n=== CONTEXTO EXCLUSIVO ===\n${context}\n=== PERGUNTA DO USUÁRIO ===\n${question}\n\nDevolva APENAS:\n1) CONTEXTO_RESUMIDO (até 12 linhas)\n2) EVIDENCIAS (até 5 bullets com trechos literais)\n3) PONTOS_EM_ABERTO (se faltar dado no contexto)\nNão responda a pergunta final.`;\n\nreturn [{ json: { prompt: prompt } }];"
+      },
+      "id": "format-retriever-debate",
+      "name": "Format Retriever",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -620,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://chat.alia.atlantico.com.br/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"ollama/llama3.2:3b\",\n  \"temperature\": 0.3,\n  \"messages\": [{\"role\":\"user\", \"content\":{{ JSON.stringify($json.prompt) }}}]\n}",
+        "options": {}
+      },
+      "id": "http-retriever-debate",
+      "name": "HTTP Retriever",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        -400,
+        140
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "PQtEGtFmR5M4OJlV",
+          "name": "Bearer Auth account - ALIA"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const retrieverOutput = $('HTTP Retriever').first().json.choices?.[0]?.message?.content || \"Contexto vazio.\";\nconst question = $('Fields').first().json.question;\n\nconst prompt = `Contexto Extraído:\n${retrieverOutput}\n\nPergunta:\n${question}\n\nVocê é o Answerer A. Gere uma resposta completa, objetiva e fundamentada no contexto. Cite as [Fontes].`;\n\nreturn [{ json: { prompt } }];"
+      },
+      "id": "format-answerer-a",
+      "name": "Format Answerer A",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -160,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const retrieverOutput = $('HTTP Retriever').first().json.choices?.[0]?.message?.content || \"Contexto vazio.\";\nconst question = $('Fields').first().json.question;\n\nconst prompt = `Contexto Extraído:\n${retrieverOutput}\n\nPergunta:\n${question}\n\nVocê é o Answerer B. Gere uma resposta alternativa, com outra organização/ênfase, fundamentada no contexto. Cite as [Fontes].`;\n\nreturn [{ json: { prompt } }];"
+      },
+      "id": "format-answerer-b",
+      "name": "Format Answerer B",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -160,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://chat.alia.atlantico.com.br/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"ollama/llama3.2:3b\",\n  \"temperature\": 0.7,\n  \"messages\": [{\"role\":\"user\", \"content\":{{ JSON.stringify($json.prompt) }}}]\n}",
+        "options": {}
+      },
+      "id": "http-answerer-a",
+      "name": "HTTP Answerer A",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        60,
+        20
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "PQtEGtFmR5M4OJlV",
+          "name": "Bearer Auth account - ALIA"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://chat.alia.atlantico.com.br/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"ollama/llama3.2:3b\",\n  \"temperature\": 0.8,\n  \"messages\": [{\"role\":\"user\", \"content\":{{ JSON.stringify($json.prompt) }}}]\n}",
+        "options": {}
+      },
+      "id": "http-answerer-b",
+      "name": "HTTP Answerer B",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        60,
+        260
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "PQtEGtFmR5M4OJlV",
+          "name": "Bearer Auth account - ALIA"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "id": "merge-debate",
+      "name": "Merge",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        300,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const retrieverOutput = $('HTTP Retriever').first().json.choices?.[0]?.message?.content || \"\";\nconst question = $('Fields').first().json.question;\nconst ansA = $('HTTP Answerer A').first().json.choices?.[0]?.message?.content || \"SEM_RESPOSTA_A\";\nconst ansB = $('HTTP Answerer B').first().json.choices?.[0]?.message?.content || \"SEM_RESPOSTA_B\";\n\nconst prompt = `Tarefa: comparar duas respostas e escolher a melhor com base em fidelidade ao contexto e completude. Você pode e DEVE combinar as melhores partes de ambas para criar a resposta definitiva.\n\nContexto Base:\n${retrieverOutput}\n\nPergunta Original:\n${question}\n\nResposta A:\n${ansA}\n\nResposta B:\n${ansB}\n\nRETORNE APENAS UM OBJETO JSON VÁLIDO no seguinte formato exato:\n{\n  \"winner\": \"A ou B ou Ambos\",\n  \"scoreA\": 8,\n  \"scoreB\": 7,\n  \"finalAnswer\": \"texto final formatado, unificado e melhorado aqui\",\n  \"rationale\": \"justificativa curta da sua decisão\"\n}`;\n\nreturn [{ json: { prompt, ansA, ansB } }];"
+      },
+      "id": "format-judge-debate",
+      "name": "Format Selector Judge",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://chat.alia.atlantico.com.br/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"model\": \"ollama/llama3.2:3b\",\n  \"temperature\": 0.3,\n  \"response_format\": {\n    \"type\": \"json_object\"\n  },\n  \"messages\": [{\"role\":\"user\", \"content\":{{ JSON.stringify($json.prompt) }}}]\n}",
+        "options": {}
+      },
+      "id": "http-judge-debate",
+      "name": "HTTP Selector Judge",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        740,
+        140
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "PQtEGtFmR5M4OJlV",
+          "name": "Bearer Auth account - ALIA"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const judgeResponse = $input.first().json.choices?.[0]?.message?.content || \"{}\";\nlet judgeData = { winner: \"Erro\", scoreA: 0, scoreB: 0, finalAnswer: \"Falha ao extrair veredito.\", rationale: \"\" };\n\ntry {\n  judgeData = JSON.parse(judgeResponse);\n} catch(e) {}\n\nfunction extract(nodeName){\n  try{\n    const j = $node[nodeName]?.json || {};\n    const u = j.usage || {};\n    return { reported_total_tokens: u.total_tokens || 0, estimated_output_tokens: u.completion_tokens || 0 };\n  } catch(e){\n    return { reported_total_tokens: 0, estimated_output_tokens: 0 };\n  }\n}\n\nconst names = [\"HTTP Retriever\", \"HTTP Answerer A\", \"HTTP Answerer B\", \"HTTP Selector Judge\"];\nconst metrics = { byAgent: {}, totals: { reported_total: 0, estimated_output_total: 0 } };\n\nfor (const n of names){\n  const m = extract(n);\n  metrics.byAgent[n] = m;\n  metrics.totals.reported_total += m.reported_total_tokens;\n  metrics.totals.estimated_output_total += m.estimated_output_tokens;\n}\n\nreturn [{ json: { judge_result: judgeData, metrics: metrics } }];"
+      },
+      "id": "parse-judge-metrics",
+      "name": "Parse Judge & Metrics",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{\n  (() => {\n    const startIso = $('Fields').first().json.startTime ?? null;\n    const startMsFromFields = $('Fields').first().json.startTimeMs ?? null;\n\n    const endMs = Date.now();\n    const endIso = new Date().toLocaleString('sv-SE', { timeZone: 'America/Fortaleza' }).replace(' ', 'T');\n\n    let startMs = (typeof startMsFromFields === 'number') ? startMsFromFields : null;\n    if (startMs === null && startIso) {\n      const parsed = new Date(startIso).getTime();\n      if (!Number.isNaN(parsed)) startMs = parsed;\n    }\n\n    const durationMs = (typeof startMs === 'number') ? (endMs - startMs) : null;\n\n    return {\n      architecture: 'debate',\n      question: $('Fields').first().json.question,\n      timing: {\n        start_time: startIso,\n        end_time: endIso,\n        duration_ms: durationMs\n      },\n      answer: $json.judge_result.finalAnswer,\n      judge: $json.judge_result,\n      candidates: {\n        A: $('Format Selector Judge').first().json.ansA,\n        B: $('Format Selector Judge').first().json.ansB\n      },\n      metrics: $json.metrics\n    };\n  })()\n}}",
+        "options": {}
+      },
+      "id": "respond-debate",
+      "name": "Respond (Debate)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1180,
+        140
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fields": {
+      "main": [
+        [
+          {
+            "node": "DOCUMENTOS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Embeddings OpenAI": {
+      "ai_embedding": [
+        [
+          {
+            "node": "DOCUMENTOS",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "DOCUMENTOS": {
+      "main": [
+        [
+          {
+            "node": "Format Retriever",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Retriever": {
+      "main": [
+        [
+          {
+            "node": "HTTP Retriever",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Retriever": {
+      "main": [
+        [
+          {
+            "node": "Format Answerer A",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Format Answerer B",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Answerer A": {
+      "main": [
+        [
+          {
+            "node": "HTTP Answerer A",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Answerer B": {
+      "main": [
+        [
+          {
+            "node": "HTTP Answerer B",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Answerer A": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Answerer B": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Format Selector Judge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Selector Judge": {
+      "main": [
+        [
+          {
+            "node": "HTTP Selector Judge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Selector Judge": {
+      "main": [
+        [
+          {
+            "node": "Parse Judge & Metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Judge & Metrics": {
+      "main": [
+        [
+          {
+            "node": "Respond (Debate)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "c2bcb50b-0f5b-48f6-91f9-be849c7d21b8",
+  "id": "debate-ollama-http",
+  "tags": []
+}
